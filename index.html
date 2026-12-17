@@ -420,7 +420,51 @@
             });
         }
 
-        window.changeTrackInstrument = (trackId, newVal) => { const p = getActivePattern(); const track = p.tracks.find(t => t.id === trackId); const info = INSTRUMENT_TYPES.find(i => i.val === newVal); track.instrument = info.val; track.type = info.type; track.pattern = Array(32).fill(false); renderActivePattern(); renderClips(); };
+        // Keep an independent step/notes pattern for every instrument used on this track.
+        // When a user tries a new instrument for the first time, carry the current
+        // rhythm across so switching sounds never wipes the work already entered.
+        function ensureInstrumentPattern(track) {
+            if (!track.instrumentPatterns || typeof track.instrumentPatterns !== 'object') {
+                track.instrumentPatterns = {};
+            }
+            if (!track.instrumentPatterns[track.instrument]) {
+                track.instrumentPatterns[track.instrument] = Array.from({ length: 32 }, (_, i) => track.pattern?.[i] ?? false);
+            }
+        }
+
+        window.changeTrackInstrument = (trackId, newVal) => {
+            const p = getActivePattern();
+            const track = p.tracks.find(t => t.id === trackId);
+            const info = INSTRUMENT_TYPES.find(i => i.val === newVal);
+            if (!track || !info || track.instrument === newVal) return;
+
+            ensureInstrumentPattern(track);
+            // Save the pattern belonging to the instrument being left.
+            track.instrumentPatterns[track.instrument] = Array.from({ length: 32 }, (_, i) => track.pattern?.[i] ?? false);
+
+            const previousPattern = track.pattern || [];
+            const savedPattern = track.instrumentPatterns[newVal];
+            if (savedPattern) {
+                // Restore this instrument's own saved notes/steps.
+                track.pattern = Array.from({ length: 32 }, (_, i) => savedPattern[i] ?? false);
+            } else {
+                // First visit to a new sound: copy the rhythm/active step positions.
+                // Chord tracks use C as the starter note; drum tracks use on/off steps.
+                track.pattern = Array.from({ length: 32 }, (_, i) => {
+                    const value = previousPattern[i];
+                    if (!value) return false;
+                    return info.type === 'chord'
+                        ? (typeof value === 'string' ? value : 'C')
+                        : true;
+                });
+                track.instrumentPatterns[newVal] = Array.from(track.pattern);
+            }
+
+            track.instrument = info.val;
+            track.type = info.type;
+            renderActivePattern();
+            renderClips();
+        };
         window.updateTrackFX = (trackId, param, val) => { const p = getActivePattern(); const t = p.tracks.find(tr => tr.id === trackId); if(param === 'vol') t.volume = parseFloat(val); if(param === 'pitch') t.pitch = parseFloat(val); if(param === 'reverb') t.reverb = parseFloat(val); if(audioCtx) applyMasterFX(t); };
         window.addTrackToCurrentPattern = () => { getActivePattern().tracks.push(createTrack('kick')); renderActivePattern(); if(audioCtx) initMasterRouting(); };
 
