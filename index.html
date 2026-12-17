@@ -83,7 +83,9 @@
         .step.start-bar { border-left: 3px solid rgba(255, 255, 255, 0.6); }
         .step.active.type-kick { background: var(--drum-kick); box-shadow: 0 0 10px rgba(255,123,114,0.3); }
         .step.active.type-snare { background: var(--drum-snare); box-shadow: 0 0 10px rgba(210,168,255,0.3); }
-        .step.active.type-hihat { background: var(--drum-hihat); box-shadow: 0 0 10px rgba(126,231,135,0.3); }
+        .step.active.type-hihat, .step.active.type-openhat, .step.active.type-ride, .step.active.type-crash { background: var(--drum-hihat); box-shadow: 0 0 10px rgba(126,231,135,0.3); }
+        .step.active.type-clap, .step.active.type-rim { background: #ffb86b; }
+        .step.active.type-tom, .step.active.type-cowbell { background: #f2cc60; }
         .step.active.type-piano { background: var(--chord-active); box-shadow: 0 0 10px rgba(227, 179, 65, 0.4); }
         .step.active.type-synth { background: #bf398e; color: white; }
 
@@ -123,6 +125,30 @@
 
         .btn-tool { background: var(--surface); border: 1px solid var(--border); color: white; padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 5px;}
         .btn-tool.active { background: var(--warning); color: black; border-color: var(--warning); }
+        .kit-select, .small-select { background: var(--surface); color: white; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 12px; }
+        .metronome-toggle { display:flex; align-items:center; gap:7px; color:var(--text-main); font-size:12px; font-weight:700; white-space:nowrap; }
+        .metronome-toggle input { accent-color:var(--warning); width:16px; height:16px; }
+        .sound-note { color:var(--text-muted); font-size:11px; line-height:1.45; margin-top:8px; }
+        .step:hover { filter:brightness(1.25); outline:1px solid rgba(255,255,255,.25); }
+        .track-header { min-width:180px; }
+        @media (max-width: 900px) {
+            body { padding:10px; }
+            .app-container { flex-direction:column; }
+            .sidebar { width:100%; position:static; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+            .logo { grid-column:1/-1; }
+            .workspace { width:100%; }
+            .track-header { width:170px; }
+            .studio-controls { flex-wrap:wrap; }
+            .bank-controls { flex-wrap:wrap; }
+        }
+        @media (max-width: 560px) {
+            .sidebar { grid-template-columns:1fr; }
+            .track-row { min-width:720px; }
+            #pattern-editor-container, #arranger-container { overflow-x:auto; }
+            .track-header { width:155px; }
+            .section-title { font-size:13px; }
+            .panel { padding:10px; }
+        }
         .cursor-razor .clip { cursor: crosshair !important; }
         .cursor-razor .clip:hover { border-color: var(--danger) !important; }
     </style>
@@ -190,6 +216,16 @@
                         <span>Tempo: <span id="bpmVal">120</span></span>
                         <input type="range" id="bpmSlider" min="70" max="180" value="120" oninput="updateCurrentTempo(this.value)">
                     </div>
+                    <label class="slider-control">Drum kit:
+                        <select id="drumKitSelect" class="kit-select" title="Choose the overall drum sound">
+                            <option value="studio">Studio Acoustic</option>
+                            <option value="vintage">Vintage / Dusty</option>
+                            <option value="808">808 / Electronic</option>
+                            <option value="live">Live Room</option>
+                            <option value="lofi">Lo-fi</option>
+                        </select>
+                    </label>
+                    <label class="metronome-toggle"><input type="checkbox" id="metronomeToggle"> ◉ Metronome</label>
                     <div style="flex:1;"></div>
                     <div class="btn-drag-source" draggable="true" ondragstart="handlePatternDragStart(event)" title="Drag this into the Master Arranger timeline below">
                         🖐️ Drag Pattern to Timeline
@@ -198,6 +234,7 @@
 
                 <div id="pattern-editor-container"></div>
                 <button class="btn" style="background: var(--surface); border: 1px dashed var(--primary); color: var(--primary); margin-top: 10px; width: 100%;" onclick="addTrackToCurrentPattern()">➕ Add Instrument</button>
+                <div class="sound-note">Tip: Add separate kick, snare, closed/open hi-hat, clap, rim, tom or cymbal tracks. Change the Drum Kit above to reshape the whole kit without changing your rhythm.</div>
             </div>
 
             <div class="panel">
@@ -256,11 +293,22 @@
         let activeRecTrack = null, mediaRec, audioChunks = [], punchInTargetTime = 0, recordingStartTime = 0, activeRecordingBlock = null, liveAnalyser, liveDataArray, liveCanvasCtx;
 
         let nextDrumTime = 0.0; let currentDrumStep = 0; let lastScheduledTime = 0;
+        let nextMetroTime = 0; let metroStep = 0;
+        let selectedDrumKit = 'studio';
+        let metronomeEnabled = false;
 
         const AVAILABLE_CHORDS = ['C', 'Dm', 'Em', 'F', 'G', 'Am'];
         const INSTRUMENT_TYPES = [
             { val: 'kick', label: 'Kick', type: 'drum' }, { val: 'snare', label: 'Snare', type: 'drum' },
-            { val: 'hihat', label: 'Hi-Hat', type: 'drum' }, { val: 'piano', label: 'Piano', type: 'chord' },
+            { val: 'hihat', label: 'Closed Hi-Hat', type: 'drum' },
+            { val: 'openhat', label: 'Open Hi-Hat', type: 'drum' },
+            { val: 'clap', label: 'Handclap', type: 'drum' },
+            { val: 'rim', label: 'Rim / Side Stick', type: 'drum' },
+            { val: 'tom', label: 'Tom', type: 'drum' },
+            { val: 'crash', label: 'Crash Cymbal', type: 'drum' },
+            { val: 'ride', label: 'Ride Cymbal', type: 'drum' },
+            { val: 'cowbell', label: 'Cowbell', type: 'drum' },
+            { val: 'piano', label: 'Piano', type: 'chord' },
             { val: 'synth', label: 'Synth', type: 'chord' }
         ];
 
@@ -302,12 +350,15 @@
             if (window.__PRELOADED_STATE__) {
                 const data = window.__PRELOADED_STATE__;
                 patterns = data.patterns; activePatternId = data.activePatternId; arrangerClips = data.arrangerClips;
+                selectedDrumKit = data.selectedDrumKit || 'studio'; metronomeEnabled = !!data.metronomeEnabled;
                 data.vocalTracks.forEach(vt => { const t = vocalTracks.find(tt => tt.id === vt.id); if(t) { t.volume=vt.volume; t.pitch=vt.pitch; t.reverb=vt.reverb; t.echo=vt.echo; }});
                 vocalClips = []; buildAudioGraph(); 
                 for(let c of data.vocalClips) { vocalClips.push({ id: c.id, trackId: c.trackId, startTime: c.startTime, duration: c.duration, buffer: await base64ToAudioBuffer(c.base64) }); }
             } else {
                 if(patterns.length === 0) { patterns.push(createNewPattern()); activePatternId = patterns[0].id; }
             }
+            document.getElementById('drumKitSelect').value = selectedDrumKit;
+            document.getElementById('metronomeToggle').checked = metronomeEnabled;
             renderTabs(); renderActivePattern(); renderArranger(); initMicDetect();
         }
 
@@ -658,6 +709,10 @@
         // 6. AUDIO ENGINE, RECORDING & SCHEDULER
         // ==========================================
         function initMicDetect() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+                document.getElementById('micSelect').innerHTML = '<option value="">Default microphone (browser permission required)</option>';
+                return;
+            }
             navigator.mediaDevices.enumerateDevices().then(devices => {
                 const sel = document.getElementById('micSelect'); sel.innerHTML = '<option value="">Default Mic</option>';
                 devices.filter(d => d.kind === 'audioinput').forEach((d, i) => { sel.innerHTML += `<option value="${d.deviceId}">${d.label || 'Mic '+i}</option>`; });
@@ -704,65 +759,135 @@
 
         window.updateVoxFX = (id, param, val) => { const t = vocalTracks.find(v => v.id === id); val = parseFloat(val); if(param === 'vol') t.volume = val; if(param === 'pitch') t.pitch = val; if(param === 'reverb') t.reverb = val; if(param === 'echo') t.echo = val; applyVoxFX(t); };
 
-        // --- UPGRADED ACOUSTIC SYNTHESIS ENGINE ---
-        function playSynth(type, pitch, time, context=audioCtx, dest=masterGain) {
-            if (type === 'kick') {
-                const osc = context.createOscillator(), gain = context.createGain();
-                osc.connect(gain).connect(dest);
-                // Deep acoustic pitch sweep
-                osc.frequency.setValueAtTime(150 * pitch, time);
-                osc.frequency.exponentialRampToValueAtTime(40 * pitch, time + 0.05); 
-                osc.frequency.exponentialRampToValueAtTime(10 * pitch, time + 0.5);
-                gain.gain.setValueAtTime(2, time);
-                gain.gain.exponentialRampToValueAtTime(0.01, time + 0.5);
-                osc.start(time); osc.stop(time + 0.5);
-                
-                // Beater click
-                const clickOsc = context.createOscillator(), clickGain = context.createGain();
-                clickOsc.type = 'square'; clickOsc.frequency.value = 1000;
-                clickGain.gain.setValueAtTime(0.2, time); clickGain.gain.exponentialRampToValueAtTime(0.001, time + 0.02);
-                const filter = context.createBiquadFilter(); filter.type = 'highpass'; filter.frequency.value = 500;
-                clickOsc.connect(filter).connect(clickGain).connect(dest);
-                clickOsc.start(time); clickOsc.stop(time + 0.02);
+        // --- NATURALER DRUM ENGINE: layered transients, tuned membranes and filtered noise ---
+        // These are procedural sounds (no external sample downloads), shaped to feel less like plain beeps.
+        function makeNoiseBuffer(context, seconds=0.5) {
+            const buffer = context.createBuffer(1, Math.max(1, Math.floor(context.sampleRate * seconds)), context.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i=0; i<data.length; i++) data[i] = (Math.random()*2-1) * (0.85 + Math.random()*0.15);
+            return buffer;
+        }
 
-            } else if (type === 'snare') {
-                // Snare Drumhead (Crack)
-                const osc = context.createOscillator(), oGain = context.createGain();
-                osc.type = 'triangle'; osc.frequency.setValueAtTime(250 * pitch, time);
-                osc.frequency.exponentialRampToValueAtTime(100 * pitch, time + 0.1);
-                oGain.gain.setValueAtTime(1, time); oGain.gain.exponentialRampToValueAtTime(0.01, time + 0.15);
-                osc.connect(oGain).connect(dest);
-                osc.start(time); osc.stop(time + 0.2);
+        const DRUM_KITS = {
+            studio: { kick: {f:54, decay:.34, body:1, click:.12}, snare:{tone:185, noise:.68, decay:.22, bright:1700}, hat:{bright:8500, decay:.075, level:.24}, room:1 },
+            vintage:{ kick:{f:62,decay:.42,body:.92,click:.05}, snare:{tone:155,noise:.42,decay:.29,bright:1250}, hat:{bright:6800,decay:.11,level:.20}, room:.75 },
+            '808':  { kick:{f:48,decay:.62,body:1.2,click:.03}, snare:{tone:210,noise:.72,decay:.18,bright:2400}, hat:{bright:10500,decay:.055,level:.28}, room:.25 },
+            live:   { kick:{f:58,decay:.38,body:1,click:.18}, snare:{tone:195,noise:.9,decay:.32,bright:2100}, hat:{bright:7600,decay:.095,level:.25}, room:1.35 },
+            lofi:   { kick:{f:68,decay:.30,body:.85,click:.04}, snare:{tone:165,noise:.48,decay:.26,bright:1050}, hat:{bright:5600,decay:.13,level:.18}, room:.55 }
+        };
 
-                // Snare Wires (Rattle)
-                const noise = context.createBufferSource(), filter = context.createBiquadFilter(), gain = context.createGain();
-                let nBuffer = context.createBuffer(1, context.sampleRate * 0.3, context.sampleRate);
-                let nData = nBuffer.getChannelData(0); for (let i = 0; i < nData.length; i++) nData[i] = Math.random() * 2 - 1;
-                noise.buffer = nBuffer;
-                filter.type = 'highpass'; filter.frequency.value = 1000 * pitch; 
-                gain.gain.setValueAtTime(0.8, time); gain.gain.exponentialRampToValueAtTime(0.01, time + 0.25);
-                noise.connect(filter).connect(gain).connect(dest);
-                noise.start(time); noise.stop(time + 0.3);
+        function drumEnvelope(context, destination, time, peak, duration, attack=0.002) {
+            const g = context.createGain();
+            g.gain.setValueAtTime(0.0001, time);
+            g.gain.linearRampToValueAtTime(peak, time + attack);
+            g.gain.exponentialRampToValueAtTime(0.0001, time + Math.max(attack + .01, duration));
+            g.connect(destination);
+            return g;
+        }
 
-            } else if (type === 'hihat') {
-                // Metallic Cymbal Synthesis (6 inharmonic squares)
-                const fundamental = 40 * pitch;
-                const ratios = [2, 3, 4.16, 5.43, 6.79, 8.21];
-                const bandpass = context.createBiquadFilter(); bandpass.type = 'bandpass'; bandpass.frequency.value = 10000;
-                const highpass = context.createBiquadFilter(); highpass.type = 'highpass'; highpass.frequency.value = 7000;
-                
-                const gain = context.createGain();
-                gain.gain.setValueAtTime(0.8, time);
-                gain.gain.exponentialRampToValueAtTime(0.01, time + 0.1);
-                
-                ratios.forEach(ratio => {
-                    const osc = context.createOscillator();
-                    osc.type = 'square'; osc.frequency.value = fundamental * ratio;
-                    osc.connect(bandpass);
-                    osc.start(time); osc.stop(time + 0.1);
-                });
-                bandpass.connect(highpass).connect(gain).connect(dest);
+        function playKick(pitch, time, context, dest, kit) {
+            const cfg = kit.kick;
+            const osc = context.createOscillator();
+            const body = context.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(cfg.f * pitch * 2.15, time);
+            osc.frequency.exponentialRampToValueAtTime(cfg.f * pitch, time + .055);
+            osc.frequency.exponentialRampToValueAtTime(Math.max(28, cfg.f * pitch * .72), time + cfg.decay);
+            body.gain.setValueAtTime(.0001, time);
+            body.gain.linearRampToValueAtTime(.95 * cfg.body, time + .004);
+            body.gain.exponentialRampToValueAtTime(.0001, time + cfg.decay);
+            osc.connect(body).connect(dest); osc.start(time); osc.stop(time + cfg.decay + .02);
+
+            // Short beater transient gives the drum a physical attack.
+            if (cfg.click > 0) {
+                const click = context.createBufferSource(); click.buffer = makeNoiseBuffer(context, .025);
+                const hp = context.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=1800;
+                const cg = drumEnvelope(context, dest, time, cfg.click, .018);
+                click.connect(hp).connect(cg); click.start(time); click.stop(time+.025);
             }
+        }
+
+        function playSnare(pitch, time, context, dest, kit) {
+            const cfg = kit.snare;
+            const shell = context.createOscillator(); shell.type='triangle';
+            shell.frequency.setValueAtTime(cfg.tone*pitch, time);
+            shell.frequency.exponentialRampToValueAtTime(cfg.tone*.68*pitch, time+.075);
+            const shellGain = drumEnvelope(context, dest, time, .34, cfg.decay);
+            shell.connect(shellGain); shell.start(time); shell.stop(time+cfg.decay+.02);
+
+            const noise = context.createBufferSource(); noise.buffer=makeNoiseBuffer(context, cfg.decay+.04);
+            const hp=context.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=cfg.bright*pitch;
+            hp.Q.value=.7;
+            const ng=drumEnvelope(context,dest,time,cfg.noise,cfg.decay*.92,.001);
+            noise.connect(hp).connect(ng); noise.start(time); noise.stop(time+cfg.decay+.03);
+        }
+
+        function playHat(pitch,time,context,dest,kit,open=false) {
+            const cfg=kit.hat, duration=open ? .42 : cfg.decay;
+            const noise=context.createBufferSource(); noise.buffer=makeNoiseBuffer(context,duration+.02);
+            const hp=context.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=cfg.bright*pitch;
+            const bp=context.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=10500*pitch; bp.Q.value=.65;
+            const gain=drumEnvelope(context,dest,time,open?cfg.level*.85:cfg.level,duration,.001);
+            noise.connect(hp).connect(bp).connect(gain); noise.start(time); noise.stop(time+duration+.025);
+            // Metallic partials add a recognizable cymbal edge.
+            [1,1.48,1.91,2.37].forEach((ratio,i)=>{
+                const o=context.createOscillator(), og=drumEnvelope(context,dest,time,(open ? .018 : .012)/(i+1),duration*.72,.001);
+                o.type='square'; o.frequency.value=(6400*ratio)*pitch; o.connect(og); o.start(time); o.stop(time+duration);
+            });
+        }
+
+        function playPercussion(type,pitch,time,context,dest,kit) {
+            if(type==='kick') return playKick(pitch,time,context,dest,kit);
+            if(type==='snare') return playSnare(pitch,time,context,dest,kit);
+            if(type==='hihat' || type==='openhat') return playHat(pitch,time,context,dest,kit,type==='openhat');
+            if(type==='clap') {
+                const noise=context.createBufferSource(); noise.buffer=makeNoiseBuffer(context,.24);
+                const bp=context.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1500*pitch; bp.Q.value=.8;
+                const g=context.createGain(); g.gain.setValueAtTime(.0001,time);
+                // Multiple close transients imitate hands meeting and the short room tail.
+                [0,.012,.026].forEach((offset,i)=>{
+                    g.gain.setValueAtTime(i===0?.55:.32,time+offset);
+                    g.gain.exponentialRampToValueAtTime(.0001,time+offset+.035);
+                });
+                noise.connect(bp).connect(g).connect(dest); noise.start(time); noise.stop(time+.22);
+            } else if(type==='rim') {
+                const o=context.createOscillator(); o.type='triangle'; o.frequency.setValueAtTime(1500*pitch,time);
+                o.frequency.exponentialRampToValueAtTime(520*pitch,time+.045);
+                const g=drumEnvelope(context,dest,time,.35,.055,.001); o.connect(g); o.start(time); o.stop(time+.06);
+            } else if(type==='tom') {
+                const o=context.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(190*pitch,time);
+                o.frequency.exponentialRampToValueAtTime(78*pitch,time+.16);
+                const g=drumEnvelope(context,dest,time,.75,.25,.003); o.connect(g); o.start(time); o.stop(time+.27);
+                const n=context.createBufferSource(); n.buffer=makeNoiseBuffer(context,.045);
+                const lp=context.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1100;
+                const ng=drumEnvelope(context,dest,time,.10,.035,.001); n.connect(lp).connect(ng); n.start(time); n.stop(time+.05);
+            } else if(type==='crash' || type==='ride') {
+                const duration=type==='crash'?1.25:.55;
+                const n=context.createBufferSource(); n.buffer=makeNoiseBuffer(context,duration+.05);
+                const hp=context.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=type==='crash'?4200:5200;
+                const bp=context.createBiquadFilter(); bp.type='peaking'; bp.frequency.value=type==='crash'?7800:9000; bp.Q.value=.8; bp.gain.value=4;
+                const g=drumEnvelope(context,dest,time,type==='crash' ? .24 : .16,duration,.003);
+                n.connect(hp).connect(bp).connect(g); n.start(time); n.stop(time+duration+.06);
+            } else if(type==='cowbell') {
+                [540,800].forEach((f,i)=>{const o=context.createOscillator();o.type='square';o.frequency.value=f*pitch;
+                    const bp=context.createBiquadFilter();bp.type='bandpass';bp.frequency.value=f*pitch;bp.Q.value=7;
+                    const g=drumEnvelope(context,dest,time,.18,.16,.001);o.connect(bp).connect(g);o.start(time);o.stop(time+.18);});
+            }
+        }
+
+        function playSynth(type, pitch, time, context=audioCtx, dest=masterGain) {
+            const kit = DRUM_KITS[selectedDrumKit] || DRUM_KITS.studio;
+            playPercussion(type,pitch,time,context,dest,kit);
+        }
+
+        function playMetronomeClick(time, accent=false, context=audioCtx, dest=masterGain) {
+            const osc=context.createOscillator(), gain=context.createGain();
+            osc.type='sine'; osc.frequency.setValueAtTime(accent?1550:1050,time);
+            osc.frequency.exponentialRampToValueAtTime(accent?1050:760,time+.025);
+            gain.gain.setValueAtTime(.0001,time);
+            gain.gain.linearRampToValueAtTime(accent?.22:.12,time+.0015);
+            gain.gain.exponentialRampToValueAtTime(.0001,time+.045);
+            osc.connect(gain).connect(dest); osc.start(time); osc.stop(time+.05);
         }
 
         function playChord(chord, type, pitch, time, context=audioCtx, dest=masterGain) {
@@ -798,7 +923,17 @@
 
         function scheduler() {
             if (playState === 'STOPPED') return;
-            const now = audioCtx.currentTime; const lookahead = 0.1; 
+            const now = audioCtx.currentTime; const lookahead = 0.1;
+
+            if (metronomeEnabled) {
+                const mp = getActivePattern();
+                const metroStepDur = 60.0 / mp.tempo / 4;
+                while (nextMetroTime < now + lookahead) {
+                    if (metroStep % 4 === 0) playMetronomeClick(nextMetroTime, metroStep % 16 === 0);
+                    nextMetroTime += metroStepDur;
+                    metroStep = (metroStep + 1) % Math.max(4, mp.steps);
+                }
+            }
 
             if (playState === 'LOOP') {
                 const p = getActivePattern(); const stepDur = 60.0 / p.tempo / 4;
@@ -903,6 +1038,12 @@
             }
             
             currentDrumStep = 0; lastScheduledTime = 0;
+            const metroPattern = getActivePattern();
+            const metroDur = 60.0 / metroPattern.tempo / 4;
+            const elapsedMetroSteps = (mode === 'STUDIO' || mode === 'SOLO') && userPlayheadTime > 0
+                ? Math.ceil(userPlayheadTime / metroDur) : 0;
+            metroStep = elapsedMetroSteps % Math.max(4, metroPattern.steps);
+            nextMetroTime = globalStartTime + elapsedMetroSteps * metroDur;
             
             if(mode === 'STUDIO' || mode === 'SOLO') {
                 vocalClips.forEach(c => {
@@ -930,6 +1071,17 @@
             document.querySelectorAll('.btn-rec-overwrite').forEach(btn => { btn.classList.remove('is-recording'); });
             updateRecordButtons(); document.querySelectorAll('.playhead-dynamic, .playhead-beat').forEach(ph => ph.style.display = 'none');
         }
+
+        document.getElementById('drumKitSelect').addEventListener('change', e => {
+            selectedDrumKit = e.target.value;
+        });
+        document.getElementById('metronomeToggle').addEventListener('change', e => {
+            metronomeEnabled = e.target.checked;
+            if (metronomeEnabled && audioCtx && playState !== 'STOPPED') {
+                nextMetroTime = audioCtx.currentTime + 0.02;
+                metroStep = 0;
+            }
+        });
 
         document.getElementById('btnPlayLoop').onclick = (e) => { 
             if(playState !== 'STOPPED') { stopPlayback(); e.target.innerText = "▶ Play Loop"; e.target.classList.remove('playing'); } 
@@ -1023,7 +1175,7 @@
         document.getElementById('btnSaveHtml').addEventListener('click', () => {
             const btn = document.getElementById('btnSaveHtml'); const orig = btn.innerHTML; btn.innerText = '⏳ Bundling...'; btn.disabled = true;
             setTimeout(() => {
-                const project = { patterns: patterns, activePatternId: activePatternId, arrangerClips: arrangerClips, vocalTracks: vocalTracks.map(t => ({ id: t.id, volume: t.volume, pitch: t.pitch, reverb: t.reverb, echo: t.echo })), vocalClips: vocalClips.map(c => ({ id: c.id, trackId: c.trackId, startTime: c.startTime, duration: c.duration, base64: audioBufferToBase64(c.buffer) })) };
+                const project = { selectedDrumKit: selectedDrumKit, metronomeEnabled: metronomeEnabled, patterns: patterns, activePatternId: activePatternId, arrangerClips: arrangerClips, vocalTracks: vocalTracks.map(t => ({ id: t.id, volume: t.volume, pitch: t.pitch, reverb: t.reverb, echo: t.echo })), vocalClips: vocalClips.map(c => ({ id: c.id, trackId: c.trackId, startTime: c.startTime, duration: c.duration, base64: audioBufferToBase64(c.buffer) })) };
                 const clone = document.documentElement.cloneNode(true);
                 clone.querySelector('#tabsContainer').innerHTML = ''; clone.querySelector('#pattern-editor-container').innerHTML = ''; clone.querySelector('#arranger-container').innerHTML = ''; clone.querySelectorAll('.chord-menu').forEach(e => e.remove());
                 const oldScript = clone.querySelector('#preload-data'); if(oldScript) oldScript.remove();
